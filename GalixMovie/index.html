@@ -25,45 +25,98 @@
 </style>
 </head>
 <body>
-<div class="ribbon">Catálogo en <b>GitHub Pages</b> · para reproducir usa «Reproducir en la Box»</div>
+<div class="ribbon" id="ribbon">Catálogo en <b>GitHub Pages</b> · conectando con la Box…</div>
 
-<iframe id="app" src="../01_PROYECTOS/GalixMovie/"
+<iframe id="app" src="about:blank"
         allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
         allowfullscreen referrerpolicy="no-referrer-when-downgrade"></iframe>
 
 <div class="fab">
-  <a class="play" href="http://100.102.226.89:8080/GalixMovie/">▶ Reproducir en la Box</a>
-  <a href="http://100.102.226.89:8080/GalixMovie/admin.html">⚙️ Admin</a>
+  <a class="play" id="openBox" href="http://100.102.226.89:8080/GalixMovie/">▶ Abrir en la Box</a>
+  <a id="openAdmin" href="http://100.102.226.89:8080/GalixMovie/admin.html">⚙️ Admin</a>
 </div>
 
 <script>
 (function () {
-  var BOX = 'http://100.102.226.89:8080/GalixMovie/';
   var f = document.getElementById('app');
+  var ribbon = document.getElementById('ribbon');
+  var openBox = document.getElementById('openBox');
+  var openAdmin = document.getElementById('openAdmin');
+  var BOX_LOCAL = 'http://100.102.226.89:8080';
+  var PAGES_APP = '../01_PROYECTOS/GalixMovie/'; // catálogo estático (solo navegación)
+  var currentTunnel = '';
 
-  // El engranaje de la app apunta a "admin.html", que no existe en Pages.
-  // Se redirige a la Box (misma sesion) sin tocar el codigo de la app.
-  function patch() {
-    try {
-      var d = f.contentDocument;
-      if (!d || d.__galixPatched) return;
-      d.__galixPatched = true;
-      d.addEventListener('click', function (ev) {
-        var a = ev.target && ev.target.closest ? ev.target.closest('a') : null;
-        if (!a) return;
-        var h = a.getAttribute('href') || '';
-        if (/(^|\/)admin\.html(\?|#|$)/.test(h)) {
-          ev.preventDefault();
-          location.href = BOX + 'admin.html';
-        }
-      }, true);
-      var links = d.querySelectorAll('a[href="admin.html"], a[href$="/admin.html"]');
-      for (var i = 0; i < links.length; i++) { links[i].href = BOX + 'admin.html'; }
-    } catch (e) { /* otro origen: no aplica */ }
+  // La app real vive en la Box: por el túnel tiene backend/get_content.php y
+  // por tanto enlaces reproducibles. El catálogo de Pages no incluye enlaces.
+  function setLinks(base) {
+    openBox.href = base + '/GalixMovie/';
+    openAdmin.href = base + '/GalixMovie/admin.html';
   }
 
-  f.addEventListener('load', patch);
-  var n = 0, iv = setInterval(function () { patch(); if (++n > 60) clearInterval(iv); }, 500);
+  function loadApp(base) {
+    currentTunnel = base;
+    setLinks(base);
+    ribbon.innerHTML = 'Reproduciendo desde la <b>Box Symmetry</b> vía túnel Cloudflare';
+    f.src = base + '/GalixMovie/';
+  }
+
+  function loadPagesFallback() {
+    setLinks(BOX_LOCAL);
+    openBox.textContent = '▶ Abrir en la Box (Tailscale)';
+    ribbon.innerHTML = 'Catálogo en <b>GitHub Pages</b> · Box no disponible; navegación sin reproducción';
+    if (f.src !== new URL(PAGES_APP, location.href).href) f.src = PAGES_APP;
+  }
+
+  function reachable(base) {
+    return new Promise(function (resolve) {
+      var done = false;
+      var ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+      var to = setTimeout(function () {
+        if (done) return;
+        done = true;
+        if (ctrl) ctrl.abort();
+        resolve(false);
+      }, 8000);
+      fetch(base + '/GalixMovie/?ping=' + Date.now(), {
+        mode: 'no-cors', cache: 'no-store', signal: ctrl ? ctrl.signal : undefined
+      }).then(function () {
+        if (done) return;
+        done = true;
+        clearTimeout(to);
+        resolve(true);
+      }).catch(function () {
+        if (done) return;
+        done = true;
+        clearTimeout(to);
+        resolve(false);
+      });
+    });
+  }
+
+  async function boot() {
+    try {
+      var r = await fetch('../tunnel.json?t=' + Date.now(), { cache: 'no-store' });
+      var j = await r.json();
+      var base = (j && j.url) ? String(j.url).replace(/\/+$/, '') : '';
+      if (base.indexOf('https://') === 0 && (!j.status || j.status === 'online') && await reachable(base)) {
+        loadApp(base);
+        return;
+      }
+    } catch (e) { /* sin tunnel.json o sin red */ }
+    loadPagesFallback();
+  }
+
+  boot();
+
+  // Si el túnel rota mientras la página está abierta, recargar el iframe.
+  setInterval(async function () {
+    try {
+      var r = await fetch('../tunnel.json?t=' + Date.now(), { cache: 'no-store' });
+      var j = await r.json();
+      var base = (j && j.url) ? String(j.url).replace(/\/+$/, '') : '';
+      if (base.indexOf('https://') === 0 && base !== currentTunnel && await reachable(base)) loadApp(base);
+    } catch (e) {}
+  }, 60000);
 })();
 </script>
 </body>
